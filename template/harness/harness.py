@@ -294,6 +294,11 @@ def effective_phase():
     return p
 
 
+def in_phase(c):
+    """check.phase: a checker rule binds only in these (effective) phases; absent = in every phase"""
+    return not c.get("phase") or effective_phase() in as_list(c["phase"])
+
+
 def implement_scope():
     st = run_state() or {}
     # advisory without a token: the whole workspace, there is no scope to report against
@@ -316,7 +321,8 @@ def run_checker(template, rel, stdin):
             path = MERGED_FILE = t.name
         atexit.register(lambda: os.path.exists(path) and os.unlink(path))
         os.environ["HARNESS_RULES"] = path
-    sub = {"{checkers}": CHECKERS, "{project}": PROJECT_DIR, "{root}": ROOT, "{file}": rel, "{repo}": rel.split("/")[0]}
+    sub = {"{checkers}": CHECKERS, "{project}": PROJECT_DIR, "{root}": ROOT, "{file}": rel, "{repo}": rel.split("/")[0],
+           "{ticket}": state("ticket"), "{plan}": state("plan")}
     argv = []
     for tok in shlex.split(template):
         for k, v in sub.items():
@@ -478,7 +484,7 @@ def hook_pre_bash():
     # checker-backed rules: `when` selects the command, the checker decides
     for r in rules_with_trigger("pre_bash"):
         c = check(r)
-        if c.get("run") and c.get("when") and grep(c["when"], cmd):
+        if c.get("run") and c.get("when") and grep(c["when"], cmd) and in_phase(c):
             rc, out = run_checker(c["run"], "", raw)
             if rc != 0:
                 deny("harness [%s]: %s: %s — %s" % (r["id"], explain(rc), one_line(out), r.get("text", "")))
@@ -867,7 +873,7 @@ def hook_stop_checks():
     block, warn = "", ""
     for r in rules_with_trigger("stop"):
         c = check(r)
-        if not c.get("run"):
+        if not c.get("run") or not in_phase(c):
             continue
         # a rule with `paths` binds only when this session wrote a matching file;
         # pre-existing findings are the gate's business (dcc check)
@@ -1076,6 +1082,15 @@ def cli_phase(argv):
                    "ponytail_reviewed": ponytail in (True, "true"), "since": utc_now()}, fh)
         fh.write("\n")
     print("phase: %s%s%s" % (target, "  ticket: " + ticket if ticket else "", "  plan: " + plan if plan else ""))
+    # rules with trigger `phase` examine the state the run just entered (the
+    # board against the ticket, say); they report, the phase is set all the same
+    for r in rules_with_trigger("phase"):
+        c = check(r)
+        if c.get("run") and in_phase(c):
+            rc, out = run_checker(c["run"], "", b"")
+            if rc != 0:
+                print("harness [%s]: %s: %s — %s" % (r["id"], explain(rc), one_line(out), r.get("text", "")),
+                      file=sys.stderr)
 
 
 def cli_approve(argv):

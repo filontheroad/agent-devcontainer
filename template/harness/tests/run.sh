@@ -368,6 +368,22 @@ expect deny:plan-work-on-branch "$PB" "$(tb "git -C $T/backend push --all origin
 expect deny:plan-work-on-branch "$PB" "$(tb "git -C $T/backend push origin :master")" "bypass: delete master"
 mkdir -p "$T/wt" "$T/backend/.git/worktrees/wt" && echo "gitdir: $T/backend/.git/worktrees/wt" >"$T/wt/.git" && echo "ref: refs/heads/main" >"$T/backend/.git/worktrees/wt/HEAD"
 expect deny:plan-work-on-branch "$PB" "$(tb "git -C $T/wt commit -m x")" "bypass: a worktree on main"
+# check.phase, {ticket}/{plan}, trigger phase: a checker rule bound to the ticket in work
+expect allow "$PB" "$(tb "board-gate-probe")" "ticket rule: clean ticket passes"
+out=$("$H" phase implement --ticket app#99 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "ticket-workflow.*app#99 is Backlog, plan $PLAN" <<<"$out" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [trigger phase: finding reported, phase set] rc=$rc $out"; }
+expect deny:ticket-workflow "$PB" "$(tb "board-gate-probe")" "ticket rule: a finding denies the command"
+# other stop rules of the fixture block here too: look for this rule's line
+out=$("$H" hook stop-checks <<<'{"session_id":"tw"}' 2>&1); rc=$?
+[ $rc = 2 ] && grep -q 'ticket-workflow.*app#99 is Backlog' <<<"$out" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [ticket rule: a finding blocks the stop] rc=$rc $out"; }
+"$H" phase review >/dev/null
+expect allow "$PB" "$(tb "board-gate-probe")" "check.phase: not bound outside implement"
+out=$("$H" hook stop-checks <<<'{"session_id":"tw2"}' 2>&1)
+grep -q 'ticket-workflow' <<<"$out" && { fail=$((fail+1)); echo "FAIL [check.phase: the stop rule is silent outside implement] $out"; } || pass=$((pass+1))
+"$H" phase implement --ticket backend#12 >/dev/null
+
 # protected paths still win inside implement
 expect deny:protected-paths "$PW" "$(tj "$T/planning/.devcontainer/allowlist.txt")" "implement: policy file still read-only"
 # fail closed: unreadable run state = brainstorm

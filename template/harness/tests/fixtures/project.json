@@ -32,6 +32,19 @@
   },
   "rules": [
     {
+      "id": "ticket-workflow",
+      "class": "verify",
+      "step": "implement",
+      "trigger": ["phase", "pre_bash", "stop"],
+      "enforcement": "block",
+      "text": "The board agrees with the ticket in work.",
+      "check": {
+        "phase": ["implement"],
+        "when": "\\bboard-gate-probe\\b",
+        "run": "/bin/sh -c '[ \"$0\" != app#99 ] || { echo \"$0 is Backlog, plan $1\"; exit 1; }' {ticket} {plan}"
+      }
+    },
+    {
       "id": "spec-section-stability",
       "class": "verify",
       "step": "verify",

@@ -113,12 +113,15 @@ The `check` tells how the harness examines the rule:
 | `regex` | One or more patterns. The hook denies a `Bash` command that matches. |
 | `when` + `run` | If `when` matches the `Bash` command, the hook runs the checker in `run`. |
 | `paths` + `run` | If `paths` matches the edited file, the hook runs the checker in `run`. |
+| `phase` + `run` | The hook runs the checker only in these phases, for example `["implement"]`. Without `phase`, the rule applies in each phase. |
 | `dirty_on` | A `Bash` command that matches sets the session to dirty. Refer to `ticket-state.sh`. |
 
 A rule with a checker also has a `trigger`: `pre_bash`, `post_write`,
-`stop` or `gate`, or a list of triggers. `harness check` runs the `gate`
-rules. The hooks run the other triggers. A `stop` rule can have
-`enforcement: block` or `enforcement: warn`. The default is `warn`.
+`stop`, `phase` or `gate`, or a list of triggers. `harness check` runs the
+`gate` rules. `harness phase` runs the `phase` rules after it sets the
+phase. It prints the findings and does not refuse the phase. The hooks
+run the other triggers. A `stop` rule can have `enforcement: block` or
+`enforcement: warn`. The default is `warn`.
 
 ### A.6 The checkers
 
@@ -146,6 +149,8 @@ placeholders:
 | `{root}` | The workspace root. |
 | `{file}` | The edited file. The path starts at the root. In `harness check`, each workspace file that matches `check.paths`, one run for each file. |
 | `{repo}` | The first path part of `{file}`. |
+| `{ticket}` | The ticket of the run state (`harness phase --ticket`). An empty value removes an argument that has no other text. |
+| `{plan}` | The plan file of the run state. The path starts at the root. |
 
 A checker that has a configuration reads the configuration from the
 merged registry. The file name is in `HARNESS_RULES`.
