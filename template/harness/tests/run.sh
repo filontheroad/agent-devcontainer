@@ -369,14 +369,27 @@ expect deny:plan-work-on-branch "$PB" "$(tb "git -C $T/backend push origin :mast
 mkdir -p "$T/wt" "$T/backend/.git/worktrees/wt" && echo "gitdir: $T/backend/.git/worktrees/wt" >"$T/wt/.git" && echo "ref: refs/heads/main" >"$T/backend/.git/worktrees/wt/HEAD"
 expect deny:plan-work-on-branch "$PB" "$(tb "git -C $T/wt commit -m x")" "bypass: a worktree on main"
 # check.phase, {ticket}/{plan}, trigger phase: a checker rule bound to the ticket in work
+# (a workflow rule: on, it refuses, denies, blocks; advisory, it reports)
 expect allow "$PB" "$(tb "board-gate-probe")" "ticket rule: clean ticket passes"
 out=$("$H" phase implement --ticket app#99 2>&1); rc=$?
-[ $rc = 0 ] && grep -q "ticket-workflow.*app#99 is Backlog, plan $PLAN" <<<"$out" \
-    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [trigger phase: finding reported, phase set] rc=$rc $out"; }
+[ $rc = 1 ] && grep -q "ticket-workflow.*app#99 is Backlog, plan $PLAN" <<<"$out" && grep -q '^ticket: backend#12' <<<"$("$H" status)" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [trigger phase: a finding refuses the phase, state unchanged] rc=$rc $out"; }
+export HARNESS_ADVISORY=$(mktemp)
+out=$("$H" phase implement --ticket app#99 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "ADVISORY.*ticket-workflow.*app#99 is Backlog" <<<"$out" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [advisory: trigger phase reports, phase set] rc=$rc $out"; }
+out=$("$PB" <<<"$(tb "board-gate-probe")")
+[ "$(jq -r '.hookSpecificOutput.permissionDecision // "none"' <<<"$out")" = none ] && grep -q 'ticket-workflow' <<<"$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out")" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [advisory: ticket rule reports on the command] $out"; }
+# other stop rules of the fixture block: the finding is in the output, the block marker is not set
+out=$("$H" hook stop-checks <<<'{"session_id":"tw0"}' 2>&1)
+grep -q 'ticket-workflow.*app#99 is Backlog' <<<"$out" && [ ! -e "$HARNESS_AGENT_DIR/tw0.stop-ticket-workflow" ] \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [advisory: ticket rule warns at the stop, does not block] $out"; }
+rm -f "$HARNESS_ADVISORY"; unset HARNESS_ADVISORY
 expect deny:ticket-workflow "$PB" "$(tb "board-gate-probe")" "ticket rule: a finding denies the command"
 # other stop rules of the fixture block here too: look for this rule's line
 out=$("$H" hook stop-checks <<<'{"session_id":"tw"}' 2>&1); rc=$?
-[ $rc = 2 ] && grep -q 'ticket-workflow.*app#99 is Backlog' <<<"$out" \
+[ $rc = 2 ] && grep -q 'ticket-workflow.*app#99 is Backlog' <<<"$out" && [ -e "$HARNESS_AGENT_DIR/tw.stop-ticket-workflow" ] \
     && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [ticket rule: a finding blocks the stop] rc=$rc $out"; }
 "$H" phase review >/dev/null
 expect allow "$PB" "$(tb "board-gate-probe")" "check.phase: not bound outside implement"

@@ -19,7 +19,7 @@
 # `dcc harness off`) makes every hook exit without a decision.
 # HARNESS_ADVISORY (`dcc harness advisory`) makes the workflow rules — the
 # ones with "advisory": true in the registry: the phase gate, the plan
-# scope, the branch rule — report instead of block: their deny becomes
+# scope, the branch rule, a project's board check — report instead of block: their deny becomes
 # context for the agent plus a message to the operator, and `harness phase`
 # sets any phase (a missing precondition or token is reported). Every other
 # rule blocks as usual. Off wins when both markers are there.
@@ -294,9 +294,9 @@ def effective_phase():
     return p
 
 
-def in_phase(c):
+def in_phase(c, phase=None):
     """check.phase: a checker rule binds only in these (effective) phases; absent = in every phase"""
-    return not c.get("phase") or effective_phase() in as_list(c["phase"])
+    return not c.get("phase") or (phase or effective_phase()) in as_list(c["phase"])
 
 
 def implement_scope():
@@ -307,7 +307,7 @@ def implement_scope():
 
 # ---- checkers ----------------------------------------------------------------
 
-def run_checker(template, rel, stdin):
+def run_checker(template, rel, stdin, ctx=None):
     """(rc, stdout) of a checker; placeholders substituted per argument.
     A timeout or a missing program is an error (rc 3)."""
     import shlex
@@ -323,6 +323,7 @@ def run_checker(template, rel, stdin):
         os.environ["HARNESS_RULES"] = path
     sub = {"{checkers}": CHECKERS, "{project}": PROJECT_DIR, "{root}": ROOT, "{file}": rel, "{repo}": rel.split("/")[0],
            "{ticket}": state("ticket"), "{plan}": state("plan")}
+    sub.update(ctx or {})
     argv = []
     for tok in shlex.split(template):
         for k, v in sub.items():
@@ -387,8 +388,8 @@ def deny(reason):
 
 
 def block_stop(msg):
-    """A Stop hook blocks with stderr and exit 2 (advisory too: no stop rule
-    is a workflow rule)."""
+    """A Stop hook blocks with stderr and exit 2. A stop rule with
+    "advisory": true warns instead in advisory (hook_stop_checks decides)."""
     sys.stderr.write(msg)
     sys.exit(2)
 
@@ -884,7 +885,9 @@ def hook_stop_checks():
             continue
         line = "harness [%s]: %s — %s\n" % (r["id"], explain(rc), one_line(out))
         marker = os.path.join(state, "%s.stop-%s" % (sid, r["id"]))
-        if r.get("enforcement", "warn") == "block" and not os.path.isfile(marker):
+        # advisory: a workflow rule (the board, say) warns instead of blocking
+        soft = advisory() and r.get("advisory") is True
+        if r.get("enforcement", "warn") == "block" and not soft and not os.path.isfile(marker):
             open(marker, "a").close()
             block += line
         else:
@@ -1076,21 +1079,30 @@ def cli_phase(argv):
             need("phase implement needs the operator's approval: ask for 'dcc approve %s' on the host" % plan)
         elif token_blob(tok) != blob:
             need("approval is stale: %s changed after it was approved — ask for a new 'dcc approve %s'" % (plan, plan))
+    # rules with trigger `phase` examine the phase about to be entered with its
+    # ticket and plan (the board against the ticket, say): a finding refuses the
+    # phase; a workflow rule ("advisory": true) only reports in advisory
+    refused = []
+    for r in rules_with_trigger("phase"):
+        c = check(r)
+        if not (c.get("run") and in_phase(c, target)):
+            continue
+        rc, out = run_checker(c["run"], "", b"", {"{ticket}": ticket or "", "{plan}": plan or ""})
+        if rc == 0:
+            continue
+        msg = "harness [%s]: %s: %s — %s" % (r["id"], explain(rc), one_line(out), r.get("text", ""))
+        if advisory() and r.get("advisory") is True:
+            print("harness: ADVISORY, not blocked — " + msg, file=sys.stderr)
+        else:
+            refused.append(msg)
+    if refused:
+        die("phase %s refused:\n" % target + "\n".join(refused))
     os.makedirs(AGENT, exist_ok=True)
     with open(os.path.join(AGENT, "run.json"), "w", encoding="utf-8") as fh:
         json.dump({"phase": target, "ticket": ticket or "", "plan": plan or "",
                    "ponytail_reviewed": ponytail in (True, "true"), "since": utc_now()}, fh)
         fh.write("\n")
     print("phase: %s%s%s" % (target, "  ticket: " + ticket if ticket else "", "  plan: " + plan if plan else ""))
-    # rules with trigger `phase` examine the state the run just entered (the
-    # board against the ticket, say); they report, the phase is set all the same
-    for r in rules_with_trigger("phase"):
-        c = check(r)
-        if c.get("run") and in_phase(c):
-            rc, out = run_checker(c["run"], "", b"")
-            if rc != 0:
-                print("harness [%s]: %s: %s — %s" % (r["id"], explain(rc), one_line(out), r.get("text", "")),
-                      file=sys.stderr)
 
 
 def cli_approve(argv):

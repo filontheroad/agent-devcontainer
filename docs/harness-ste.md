@@ -118,8 +118,9 @@ The `check` tells how the harness examines the rule:
 
 A rule with a checker also has a `trigger`: `pre_bash`, `post_write`,
 `stop`, `phase` or `gate`, or a list of triggers. `harness check` runs the
-`gate` rules. `harness phase` runs the `phase` rules after it sets the
-phase. It prints the findings and does not refuse the phase. The hooks
+`gate` rules. `harness phase` runs the `phase` rules before it sets the
+phase. A finding refuses the phase. A `phase` rule with `"advisory": true`
+gives its finding in the state `advisory` and does not refuse the phase. The hooks
 run the other triggers. A `stop` rule can have `enforcement: block` or
 `enforcement: warn`. The default is `warn`.
 
@@ -310,8 +311,10 @@ without its blocks, for a short time.
      `plan-approval-not-go`, `scope-to-project`, `plan-work-on-branch`.
      When a hook finds a violation of a workflow rule, the agent gets
      the message with the rule id, you see the same message, and the
-     tool call continues. All other rules block as in the state on. The
-     Stop hooks block also. The agent can set each phase with
+     tool call continues. A project rule with `"advisory": true` is also
+     a workflow rule: its `stop` finding is a message, its `phase`
+     finding does not refuse the phase. All other rules block as in the
+     state on. The Stop hooks block also. The agent can set each phase with
      `harness phase <name>`. The command gives a message for each
      precondition that is missing and sets the phase.
 2. Run `dcc harness on` when you complete the work.
