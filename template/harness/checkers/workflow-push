@@ -1,0 +1,16 @@
+#!/bin/bash
+# workflow-push — run by the hook on a git push (hook input on stdin).
+# The token has no Workflows permission: GitHub rejects a push whose
+# commits change .github/workflows/. The agent may edit and commit
+# workflows; the operator pushes them. This check stops the push early and
+# names the commits, so the agent can hand them over with a reason.
+# ponytail: the pushed range is HEAD minus every remote-tracking ref; an
+# explicit refspec of another branch is not resolved (GitHub still rejects).
+set -uo pipefail
+cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
+repo=$(grep -oP '\bgit\s+-C\s+\K/\S+(?=.*\bpush\b)' <<<"$cmd" | head -1)
+[ -n "$repo" ] && git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || exit 0
+commits=$(git -C "$repo" log --format='%h %s' HEAD --not --remotes -- .github/workflows/ 2>/dev/null)
+[ -n "$commits" ] || exit 0
+echo "the push carries commits that change .github/workflows/ in $repo, and GitHub rejects them for this token: $(tr '\n' ';' <<<"$commits" | sed 's/;$//')"
+exit 1

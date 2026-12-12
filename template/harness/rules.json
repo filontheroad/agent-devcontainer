@@ -134,15 +134,20 @@
     },
     {
       "id": "protected-paths", "class": "enforce", "step": "implement", "trigger": "pre_write",
-      "source": "harness self-protection: policy files, workflows, the agent's own settings. A project extends this with protected_paths.",
+      "source": "harness self-protection: policy files, the agent's own settings. A project extends this with protected_paths. Workflows are not here: the agent edits and commits them, the operator pushes them (workflow-push).",
       "text": "These paths are read-only for the agent. The guarantee is the read-only bind mount in devcontainer.json; this hook is the early feedback.",
       "check": { "paths": [
         ".devcontainer/*", "*/.devcontainer/*",
-        ".github/workflows/*", "*/.github/workflows/*",
         ".claude/settings*.json", "*/.claude/settings*.json",
         ".codex/config.toml", "*/.codex/config.toml", ".codex-devcontainer/config.toml",
         "/home/vscode/.claude/settings.json", "/home/vscode/.codex/config.toml",
         "/etc/claude-code/*", "/etc/codex/*", "/usr/local/lib/harness/*" ] }
+    },
+    {
+      "id": "workflow-push", "class": "verify", "step": "publish", "trigger": "pre_bash",
+      "source": "operator's rule: the agent may edit and commit workflows; the token has no Workflows permission, so the operator pushes them",
+      "text": "Do not try to push these commits. Tell the operator which commits change which workflow files, what each change does and why it is needed, and ask the operator to push the branch from the host.",
+      "check": { "when": "\\bgit\\b.*\\bpush\\b", "run": "{checkers}/workflow-push" }
     },
     {
       "id": "release-ships-tip", "class": "approve", "step": "release", "trigger": "pre_bash",

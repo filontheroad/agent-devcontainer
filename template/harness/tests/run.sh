@@ -128,7 +128,7 @@ expect deny:protected-paths "$PW" "$(edit_json "$WS/www/static/legal/avv-de-v1.2
 expect deny:protected-paths "$PW" "$(edit_json "$WS/www/content/de/agb-v1-3.md")" "legal archive"
 expect deny:protected-paths "$PW" "$(edit_json "$WS/www/public/index.html")" "public/"
 expect deny:protected-paths "$PW" "$(edit_json "$WS/out/preview.mbox")" "root out/"
-expect deny:protected-paths "$PW" "$(edit_json "$WS/backend/.github/workflows/ci.yml")" "workflow"
+expect allow "$PW" "$(edit_json "$WS/backend/.github/workflows/ci.yml")" "positive: a workflow is editable (the operator pushes it, workflow-push)"
 expect deny:protected-paths "$PW" "$(edit_json "$WS/.claude-devcontainer/settings.json")" "own settings"
 expect deny:protected-paths "$PW" "$(edit_json "/home/vscode/.claude/settings.json")" "own settings, container path"
 expect deny:protected-paths "$PW" "$(edit_json "$WS/planning/.devcontainer/allowlist.txt")" "policy file"
@@ -149,6 +149,22 @@ expect allow "$PW" "$(bash_json "cat www/static/legal/avv-de-v1.2.pdf | head -c 
 expect allow "$PW" "$(edit_json "$WS/planning/plans/2026-08-24-x.md")" "positive: a plan"
 
 export HARNESS_RULES=$SAVED_RULES; rm -f "$NOPHASE"
+
+echo "== workflow-push (the token has no Workflows permission: the operator pushes workflow commits)"
+WP=$(mktemp -d -p "${HOME:-/var/tmp}/.cache")
+gw() { git -C "$WP/r" -c commit.gpgsign=false "$@"; }
+git init -q --bare "$WP/o.git" && git clone -q "$WP/o.git" "$WP/r" 2>/dev/null
+gw commit -q --allow-empty -m init && gw push -q origin HEAD 2>/dev/null
+echo x >"$WP/r/a.txt" && gw add a.txt && gw commit -q -m code
+expect allow "$PB" "$(bash_json "git -C $WP/r push")" "positive: no workflow commit"
+mkdir -p "$WP/r/.github/workflows" && echo x >"$WP/r/.github/workflows/ci.yml" && gw add .github/workflows/ci.yml && gw commit -q -m ci
+expect deny:workflow-push "$PB" "$(bash_json "git -C $WP/r push -u origin HEAD")" "a commit changes a workflow"
+out=$("$PB" <<<"$(bash_json "git -C $WP/r push")" 2>/dev/null)
+grep -q 'ci$\|ci;\|[0-9a-f]* ci' <<<"$(jq -r .hookSpecificOutput.permissionDecisionReason <<<"$out")" && grep -q 'ask the operator to push' <<<"$out" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL [workflow-push names the commit and the hand-over] $out"; }
+gw push -q origin HEAD 2>/dev/null
+expect allow "$PB" "$(bash_json "git -C $WP/r push")" "positive: the operator pushed it, nothing left"
+rm -rf "$WP"
 
 echo "== check-tickets-after-change (Stop hook with state)"
 stop_json=$(jq -n '{session_id:"t1",hook_event_name:"Stop"}')

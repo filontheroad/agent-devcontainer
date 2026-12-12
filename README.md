@@ -130,7 +130,10 @@ permissions:
 - `Pull requests`: read and write
 - Metadata: read
 - Workflows: **none**. Without this permission, GitHub rejects each push
-  that changes `.github/workflows/`.
+  that changes `.github/workflows/`. The agent can edit and commit
+  workflows; the harness stops its push of such commits (rule
+  `workflow-push`), and the agent tells you what each change does and asks
+  you to push from the host.
 
 Set an expiry date. Record the rotation date. Then write the token to
 a file:
