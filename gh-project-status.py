@@ -32,7 +32,9 @@ ISSUE_URL = re.compile(r'https?://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/
 
 
 def clean(text):
-    return ''.join(c for c in ' '.join(str(text).split()) if c.isprintable())
+    # Private-use characters are Nerd Font glyphs: printable on the terminal, not to Python.
+    return ''.join(c for c in ' '.join(str(text).split())
+                   if c.isprintable() or ud.category(c) == 'Co')
 
 
 def clip(text, width):
@@ -93,6 +95,21 @@ def references(text):
             for r, n in pat.findall(text)}
 
 
+def unref(text, key):
+    """The text without its references to key: the ticket line above already names it."""
+    if key is None:
+        return text
+    repo, orig = key[0], text
+    def drop(m):
+        r = m.group(1) if m.re is not SHORT_REF else repo
+        return '' if (r.casefold(), int(m.group(m.re.groups))) == key else m.group(0)
+    for pat in (ISSUE_URL, ISSUE_REF, SHORT_REF):
+        text = pat.sub(drop, text)
+    text = re.sub(r'\(\s*\)|\[\s*\]', '', text)
+    text = re.sub(r'\s+([,:;)\]])', r'\1', re.sub(r'\s{2,}', ' ', text))
+    return text.strip(' -–—:·,;') or orig  # nothing but the reference: keep it
+
+
 def link(text, keys, cwd):
     """The one board issue the text names: owner/repo#N or a link, else #N in a repo of cwd."""
     refs = references(text)
@@ -115,6 +132,34 @@ def pid_alive(pid):
     except OSError:
         return False
     return True
+
+
+def live_processes():
+    """(pid namespace, pid in that namespace, start time) of every process we may inspect."""
+    # ponytail: one /proc scan per refresh, cheap at desktop process counts
+    live = set()
+    for d in os.listdir('/proc'):
+        if not d.isdigit():
+            continue
+        try:
+            ns = os.readlink(f'/proc/{d}/ns/pid')
+            with open(f'/proc/{d}/stat') as f:
+                start = f.read().rpartition(')')[2].split()[19]
+            with open(f'/proc/{d}/status') as f:
+                inner = next(l.split()[-1] for l in f if l.startswith('NSpid:'))
+        except (OSError, StopIteration, IndexError):
+            continue
+        live.add((ns, inner, start))
+    return live
+
+
+def session_alive(s, live):
+    """True or False when the session file names its PID namespace, None when it does not."""
+    domain, start, pid = s.get('pidDomain'), s.get('procStart'), s.get('pid')
+    if not (isinstance(domain, str) and start and isinstance(pid, int)):
+        return None
+    # pidDomain is 'linux:<machine id>:pid:[<inode>]'; the machine id is empty in some containers.
+    return ('pid:' + domain.rpartition(':pid:')[2], str(pid), str(start)) in live
 
 
 def task_files(root, session):
@@ -316,6 +361,7 @@ def claude_rows(roots, local_root, keys, max_tasks):
     unlinked = []
     counts = collections.Counter()
     seen = set()
+    live = live_processes()
     for root in roots:
         for path in sorted((root / 'sessions').glob('*.json')):
             s = read_json(path)
@@ -324,8 +370,12 @@ def claude_rows(roots, local_root, keys, max_tasks):
             sid = s.get('sessionId') or s.get('session_id')
             if not safe_id(sid):
                 continue
-            # A mounted devcontainer has a different PID namespace. Never probe its PIDs.
-            if root == local_root:
+            # The PID namespace, pid and start time in the file match a process on this host, the
+            # devcontainers' included; a file without them falls back to a pid probe, local only.
+            alive = session_alive(s, live)
+            if alive is False:
+                continue
+            if alive is None and root == local_root:
                 pid = s.get('pid')
                 if not isinstance(pid, int) and path.stem.isdigit():
                     pid = int(path.stem)
@@ -367,7 +417,7 @@ def claude_rows(roots, local_root, keys, max_tasks):
             shown = []
             for desc in descriptions[:max_tasks]:
                 prefix = '' if label == 'working' else label + ' · '
-                shown.append((f'  ↳ {icon} {prefix}{desc}', code))
+                shown.append((f'  ↳ {icon} {prefix}{unref(desc, key)}', code))
             if len(descriptions) > max_tasks:
                 shown.append((f'  ↳ … {len(descriptions) - max_tasks} more active', 90))
             # A subagent whose title names one board issue goes under that issue instead.
@@ -375,7 +425,7 @@ def claude_rows(roots, local_root, keys, max_tasks):
             for kind, desc, step in agents:
                 akey = link(desc, keys, cwd)
                 if akey in keys and akey != key:
-                    linked[akey] += [(f'  ↳ ⤷ {desc} · {short}', 36), (f'      {step}', 90)]
+                    linked[akey] += [(f'  ↳ \U000f167a {unref(desc, akey)} · {short}', 36), (f'      {step}', 90)]
                 else:
                     here.append((kind, desc, step))
             # A background Agent launch: the subagent's own line says it already.
@@ -389,10 +439,10 @@ def claude_rows(roots, local_root, keys, max_tasks):
             if len(shells) > max_tasks:
                 shown.append((f'  ↳ … {len(shells) - max_tasks} more background shells', 90))
             for kind, desc, step in agents[:max_tasks]:
-                shown.append((f'    ⤷ {desc or kind}', 36))
+                shown.append((f'  ↳ \U000f167a {unref(desc, key) or kind}', 36))
                 shown.append((f'      {step}', 90))
             if len(agents) > max_tasks:
-                shown.append((f'    ⤷ … {len(agents) - max_tasks} more subagents', 90))
+                shown.append((f'  ↳ \U000f167a … {len(agents) - max_tasks} more subagents', 90))
             reason = clean(s.get('waitingFor') or '') if label == 'waiting' else ''
             # Unlinked sessions have their name and state in the header already.
             if (key is not None or reason) and not descriptions and not agents:
