@@ -77,6 +77,18 @@ def repo_name(value):
     return re.sub(r'^https?://github\.com/', '', value, flags=re.I)
 
 
+def abbreviations(names, least=3):
+    """Shortest prefix of each name, at least `least` characters, that no other name starts with."""
+    names = set(names)
+    short = {}
+    for n in names:
+        k = min(least, len(n))
+        while k < len(n) and any(o != n and o.startswith(n[:k]) for o in names):
+            k += 1
+        short[n] = n[:k]
+    return short
+
+
 def issue_key(item):
     content = item.get('content') or {}
     repo = repo_name(content.get('repository') or item.get('repository'))
@@ -579,7 +591,7 @@ def main():
     p.add_argument('--show-backlog', action='store_true')
     p.add_argument('--hide-done', action='store_true')
     p.add_argument('--max-done', type=int, metavar='N', help='Show at most N done tickets, in board order')
-    p.add_argument('--repo', action='store_true', help='Show repository names with issue numbers')
+    p.add_argument('--repo', action='store_true', help='Show whole repository names with issue numbers (default: a short unique prefix)')
     p.add_argument('--claude-dir', action='append', type=Path, metavar='PATH',
                    help='Additional mounted Claude config directory; repeat for multiple containers '
                         '(default: the nearest .claude-devcontainer here or above)')
@@ -645,6 +657,8 @@ def main():
         rows, counts = [], collections.Counter()
         items = (data or {}).get('items', [])
         visible_keys = set()
+        repo_of = lambda item: repo_name((item.get('content') or {}).get('repository') or item.get('repository')).split('/')[-1]
+        short = abbreviations(filter(None, map(repo_of, items)))
         for item in items:
             status = str(item.get('status') or 'No status').strip()
             rank = ALIASES.get(status.casefold(), 4)
@@ -655,10 +669,10 @@ def main():
             if group == 'done' and a.max_done is not None and counts['done'] > a.max_done:
                 continue
             c = item.get('content') or {}
-            repo = repo_name(c.get('repository') or item.get('repository')).split('/')[-1]
+            repo = repo_of(item)
             number = ('#' + str(c['number']) + ' ') if c.get('number') else ''
-            if a.repo and repo and number:
-                number = repo + number
+            if repo and number:
+                number = (repo if a.repo else short[repo]) + number
             title = item.get('title') or c.get('title') or '(untitled)'
             label = f'[{status}] ' if group == 'other' else ''
             key = issue_key(item)
