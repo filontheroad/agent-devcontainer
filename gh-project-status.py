@@ -403,9 +403,9 @@ def claude_rows(roots, local_root, keys, max_tasks):
                 icon, code, label = '!', 31, 'waiting'
             elif status in ('busy', 'working', 'running'):
                 icon, code, label = '◉', 36, 'working'
-            elif status == 'shell':
-                icon, code, label = '◉', 36, 'shell'  # ponytail: meaning unconfirmed, seen while a shell command ran
-            elif status in ('idle', 'done', 'completed'):
+            # 'shell' is a session at its prompt (a bg job waiting for its first prompt, a session after
+            # /clear), not a running command; background shells show under a working session.
+            elif status in ('idle', 'done', 'completed', 'shell'):
                 icon, code, label = '◇', 90, 'idle'
             elif status in ('failed', 'stopped'):
                 icon, code, label = '!', 31, status
@@ -414,10 +414,10 @@ def claude_rows(roots, local_root, keys, max_tasks):
             descriptions = active_tasks(root, s)
             agents = subagents(root, sid)
             action = None
-            if label in ('working', 'waiting', 'shell'):
+            if label in ('working', 'waiting'):
                 log = next((root / 'projects').glob('*/' + sid + '.jsonl'), None)
                 action = last_action(log) if log else None
-            shells = background_shells(root, sid) if label in ('working', 'waiting', 'shell') else []
+            shells = background_shells(root, sid) if label in ('working', 'waiting') else []
             # Hide sessions that are idle and have no unfinished active step or running subagent.
             if label == 'idle' and not descriptions and not agents:
                 continue
