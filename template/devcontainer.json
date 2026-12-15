@@ -12,7 +12,9 @@
     // rootless podman: host user <-> vscode, pinned to uid/gid 1000 so the
     // mapping holds for any host uid (podman machine on macOS: 501; plain
     // keep-id would leave vscode at 1000 = a subuid, and git would see a
-    // foreign-owned repo). The agent runs non-root with natural bind-mount
+    // foreign-owned repo). dcc keeps the CLI from moving vscode to the host
+    // uid (--update-remote-user-uid-default never), or this pin would miss
+    // on a Linux host whose uid is not 1000. The agent runs non-root with natural bind-mount
     // ownership — the thing rootless docker could not do (it forced
     // remoteUser root)
     "--userns=keep-id:uid=1000,gid=1000",

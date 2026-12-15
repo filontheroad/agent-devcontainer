@@ -262,7 +262,7 @@ up() {
         # image spares the CLI's build. Podman never caches that build's
         # features stage (buildah keys the layer on the CLI's per-run temp
         # dir), so a build reinstalls the project's features. The image
-        # carries the host uid already, hence no uid step either
+        # keeps vscode at uid 1000 (no uid step, here or at the first up)
         # The image's devcontainer.metadata label holds the devcontainer.json it
         # was built from, and the CLI merges that into every container it
         # creates (mounts by target, the config wins a clash, the rest stays):
@@ -283,18 +283,24 @@ up() {
             | node -e 'const c = JSON.parse(require("fs").readFileSync(0, "utf8")).configuration
                        delete c.configFilePath; delete c.build; delete c.features; c.image = process.argv[1]
                        console.log(JSON.stringify(c))' "$($ENGINE inspect "$CTR" -f '{{.ImageName}}')" >"$cfg"
-        set -- --remove-existing-container --override-config "$cfg" --update-remote-user-uid-default never "$@"
+        set -- --remove-existing-container --override-config "$cfg" "$@"
     fi
     # the shared base image, on a host that has none yet (an image the
     # project names itself, e.g. a Dockerfile from before dcc base, is its own)
     [ "$(from "$ROOT/.devcontainer/Dockerfile")" != "$BASE" ] || $ENGINE image exists "$BASE" || build_base
     ensure_db
     hang_watch & local wd=$! rc=0
-    npx --yes @devcontainers/cli up --docker-path "$ENGINE" \
+    # never let the CLI rewrite vscode's uid to the host uid (its default on
+    # a Linux host): devcontainer.json maps the host user onto uid 1000, so
+    # vscode has to stay 1000. On a host whose uid is not 1000 the rewrite
+    # made vscode e.g. 1001 while the host user arrived as 1000 — two users:
+    # a 0600 file of yours was unreadable to the agent, and what the agent
+    # wrote belonged to a subuid on the host
+    npx --yes @devcontainers/cli up --docker-path "$ENGINE" --update-remote-user-uid-default never \
         --workspace-folder "$ROOT" ${mounts[@]+"${mounts[@]}"} "$@" || rc=$?
     kill "$wd" 2>/dev/null || :
     if wait "$wd"; then   # exit 0: it fired (stopped above: 143) — the CLI is gone, the container runs
-        rc=0; npx --yes @devcontainers/cli up --docker-path "$ENGINE" --workspace-folder "$ROOT" || rc=$?
+        rc=0; npx --yes @devcontainers/cli up --docker-path "$ENGINE" --update-remote-user-uid-default never --workspace-folder "$ROOT" || rc=$?
     fi
     [ -z "$cfg" ] || rm -f "$cfg"   # exec_in may follow: the EXIT trap would not run
     return "$rc"
