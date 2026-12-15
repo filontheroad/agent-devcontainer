@@ -75,13 +75,15 @@ ipset swap "$STAGE" "$SET"
 ipset destroy "$STAGE"
 rm -f "$GRANTS"   # the grants went with the old set
 
-# ---- rules: default-DROP both ways, answers and DNS excepted -------------
+# ---- rules: default-DROP both ways, answers and the bridge excepted ------
 iptables -F OUTPUT
 iptables -A OUTPUT -o lo -j ACCEPT
 # the sidecar bridge (set via devcontainer.json, mirrors SUBNET in dcc.conf)
+# — this rule is also the DNS path: the container's resolver is podman's
+# aardvark-dns on the bridge gateway. No "port 53 to anywhere" rule: that
+# let the agent reach any resolver on the internet (dig @1.1.1.1 answered),
+# an open channel past the allowlist for DNS tunnelling
 [ -z "${DEVCONTAINER_SUBNET:-}" ] || iptables -A OUTPUT -d "$DEVCONTAINER_SUBNET" -j ACCEPT
-iptables -A OUTPUT -p udp --dport 53 -j ACCEPT
-iptables -A OUTPUT -p tcp --dport 53 -j ACCEPT
 iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A OUTPUT -m set --match-set "$SET" dst -j ACCEPT
 iptables -P OUTPUT DROP
@@ -117,4 +119,8 @@ if [ -n "$probe" ]; then
 fi
 rc=0; curl -s --max-time 4 -o /dev/null http://1.1.1.1/ || rc=$?
 [ "$rc" -ne 0 ] || fail "canary 1.1.1.1 is reachable — egress is open"
+# same canary on the DNS port: a foreign resolver must not answer
+if timeout 4 bash -c '</dev/tcp/1.1.1.1/53' 2>/dev/null; then
+    fail "canary 1.1.1.1:53 is reachable — DNS egress is open"
+fi
 note "up: $entries nets allowed, canary blocked"
